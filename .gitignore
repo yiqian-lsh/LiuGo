@@ -1,0 +1,32 @@
+# macOS
+.DS_Store
+
+# Xcode
+DerivedData/
+build/
+*.xcuserstate
+xcuserdata/
+*.moved-aside
+*.xccheckout
+*.xcscmblueprint
+
+# Swift Package Manager
+.build/
+.swiftpm/
+
+# App archives and exported builds
+*.ipa
+*.xcarchive
+*.dSYM.zip
+*.dSYM
+
+# Signing and local secrets
+*.mobileprovision
+*.p12
+*.cer
+*.key
+*.pem
+
+# Temporary files
+*.tmp
+*.bak

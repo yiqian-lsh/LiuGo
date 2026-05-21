@@ -1,0 +1,84 @@
+name: LiuGo
+options:
+  bundleIdPrefix: com.liugo
+  deploymentTarget:
+    iOS: "17.0"
+  xcodeVersion: "15.0"
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+
+targets:
+  WalkDog:
+    type: application
+    platform: iOS
+    sources:
+      - path: WalkDog
+        excludes:
+          - "**/.DS_Store"
+          - "**/*.bak"
+    resources:
+      - path: WalkDog/Resources
+        excludes:
+          - "**/.DS_Store"
+          - "**/*.bak"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.liugo.app
+        PRODUCT_NAME: LiuGo
+        INFOPLIST_FILE: WalkDog/Info.plist
+        CODE_SIGN_ENTITLEMENTS: WalkDog/WalkDog.entitlements
+        GENERATE_INFOPLIST_FILE: false
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+        CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED: YES
+    info:
+      path: WalkDog/Info.plist
+      properties:
+        CFBundleDevelopmentRegion: "$(DEVELOPMENT_LANGUAGE)"
+        CFBundleExecutable: "$(EXECUTABLE_NAME)"
+        CFBundleDisplayName: LiuGo
+        CFBundleIdentifier: "$(PRODUCT_BUNDLE_IDENTIFIER)"
+        CFBundleInfoDictionaryVersion: "6.0"
+        CFBundleName: "$(PRODUCT_NAME)"
+        CFBundlePackageType: "$(PRODUCT_BUNDLE_PACKAGE_TYPE)"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleIcons:
+          CFBundlePrimaryIcon:
+            CFBundleIconFiles: []
+            CFBundleIconName: AppIcon
+        LSRequiresIPhoneOS: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSLocationWhenInUseUsageDescription: "LiuGo 会在你开始遛狗后使用定位来记录路线、距离和时长。"
+        NSMotionUsageDescription: "LiuGo需要访问您的运动数据来识别遛狗状态"
+        UIBackgroundModes:
+          - location
+        UIAppFonts:
+          - Dymon-ShouXieTi.otf
+
+schemes:
+  LiuGo:
+    build:
+      targets:
+        WalkDog: all
+    run:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release

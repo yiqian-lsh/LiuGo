@@ -1,0 +1,13 @@
+{
+  "images": [
+    {
+      "filename": "outfit_son_of_man.png",
+      "idiom": "universal",
+      "scale": "1x"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

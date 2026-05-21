@@ -1,0 +1,7 @@
+{
+  "images" : [
+    { "filename" : "MilestoneClaimed.png", "idiom" : "universal", "scale" : "1x" },
+    { "filename" : "MilestoneClaimed@3x.png", "idiom" : "universal", "scale" : "3x" }
+  ],
+  "info" : { "author" : "xcode", "version" : 1 }
+}
