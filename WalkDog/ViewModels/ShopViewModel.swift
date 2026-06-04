@@ -157,10 +157,13 @@ class ShopViewModel: ObservableObject {
         activeGachaTiers(includeUnavailableRareOutfit: true)
     }
     
-    /// 10零食抽一次，返回结果；nil=失败
+    /// 每日第一次免费，之后10零食抽一次；nil=失败
     func gacha() -> GachaResult? {
         guard storage.dailyGachaRemaining() > 0 else { return nil }
-        guard storage.subtractTreats(10) else { return nil }
+        let isFreeDailyDraw = storage.user.dailyGachaCount == 0
+        if !isFreeDailyDraw {
+            guard storage.subtractTreats(10) else { return nil }
+        }
 
         storage.recordGacha()
 

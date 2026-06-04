@@ -43,8 +43,6 @@ struct MainView: View {
     @State private var showDefaultExpression = true
     @State private var outfitUpdateTrigger = false
     @State private var showFeedingProgress = false
-    @State private var showFeedingSparkles = false
-    @State private var feedingSparkleID = 0
     @State private var feedingFeedbackTask: Task<Void, Never>?
     
     // 主页随机文案相关
@@ -152,6 +150,13 @@ struct MainView: View {
         guard walkVM.isWalking else { return }
         walkVM.endWalk()
         showWalking = false
+    }
+
+    private func closeWalkingIfAutoEnded() {
+        guard !walkVM.isWalking else { return }
+        showWalking = false
+        syncPoopCoinVisibility()
+        shopVM.refresh()
     }
     
     var body: some View {
@@ -272,16 +277,6 @@ struct MainView: View {
                             .allowsHitTesting(false)
                     }
                     .id(outfitUpdateTrigger)
-                    
-                    if showFeedingSparkles {
-                        FeedingSparkleBurst()
-                            .id(feedingSparkleID)
-                            .frame(width: 310, height: 230)
-                            .position(x: geometry.size.width / 2 + 8, y: geometry.size.height - 355)
-                            .zIndex(4)
-                            .allowsHitTesting(false)
-                            .transition(.opacity)
-                    }
                 }
                 
                 // 便便金币按钮 - 位于屏幕中央
@@ -386,6 +381,9 @@ struct MainView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .endWalkFromNotification)) { _ in
             handlePendingEndWalkFromNotification(force: true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .walkAutoEnded)) { _ in
+            closeWalkingIfAutoEnded()
         }
         .onDisappear {
             stopHomeTypewriterTimer()
@@ -495,7 +493,13 @@ struct FloatModifier: ViewModifier {
             return
         }
         
-        guard storage.user.treats >= 1 else { return }
+        guard storage.user.treats >= 1 else {
+            feedAlertMessage = storage.user.coins > 0
+                ? "零食没有啦，去商店换一包吧"
+                : "零食没有啦，去遛一遛狗吧"
+            showFeedAlert = true
+            return
+        }
         
         // 消耗1个零食并记录今日喂食进度
         storage.user.treats -= 1
@@ -544,19 +548,8 @@ struct FloatModifier: ViewModifier {
         currentHomeText = feedbackText
         withAnimation(.easeOut(duration: 0.18)) {
             showFeedingProgress = true
-            showFeedingSparkles = true
-            feedingSparkleID += 1
         }
-        let currentSparkleID = feedingSparkleID
         startHomeTypewriterAnimation()
-        
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.35) {
-            if currentSparkleID == feedingSparkleID {
-                withAnimation(.easeOut(duration: 0.25)) {
-                    showFeedingSparkles = false
-                }
-            }
-        }
         
         feedingFeedbackTask = Task {
             let holdTime: UInt64 = isFull ? 4_600_000_000 : 4_000_000_000
@@ -792,54 +785,5 @@ struct MainView_Previews: PreviewProvider {
             .environmentObject(DogViewModel())
             .environmentObject(WalkViewModel())
             .environmentObject(ShopViewModel())
-    }
-}
-
-private struct FeedingSparkleBurst: View {
-    @State private var animate = false
-    
-    private let particles: [(x: CGFloat, y: CGFloat, color: Color, size: CGFloat, rotation: Double)] = [
-        (-128, 34, Color(hex: "FF7CAB").opacity(0.98), 24, -12),
-        (-82, -28, Color(hex: "FFD66B").opacity(0.97), 28, 10),
-        (-26, 20, Color(hex: "FF8EC3").opacity(0.96), 22, -8),
-        (36, -42, Color(hex: "FFB1D2").opacity(0.98), 24, 14),
-        (92, 28, Color(hex: "FFD66B").opacity(0.95), 21, -14),
-        (132, -8, Color(hex: "FF7CAB").opacity(0.94), 20, 9),
-        (58, 70, Color(hex: "FFB1D2").opacity(0.96), 18, -6)
-    ]
-    
-    var body: some View {
-        ZStack {
-            ForEach(Array(particles.enumerated()), id: \.offset) { index, particle in
-                stickerHeart(color: particle.color, size: particle.size)
-                    .rotationEffect(.degrees(animate ? particle.rotation : particle.rotation * 0.35))
-                    .scaleEffect(animate ? 1.4 : 0.58)
-                    .opacity(animate ? 0.08 : 1)
-                    .offset(
-                        x: particle.x,
-                        y: particle.y + (animate ? -90 - CGFloat(index * 7) : 0)
-                    )
-                    .animation(
-                        .easeOut(duration: 1.35).delay(Double(index) * 0.045),
-                        value: animate
-                    )
-            }
-        }
-        .onAppear {
-            animate = true
-        }
-    }
-    
-    private func stickerHeart(color: Color, size: CGFloat) -> some View {
-        ZStack {
-            Image(systemName: "heart.fill")
-                .font(.system(size: size + 6, weight: .black))
-                .foregroundColor(.white)
-                .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
-            
-            Image(systemName: "heart.fill")
-                .font(.system(size: size, weight: .black))
-                .foregroundColor(color)
-        }
     }
 }

@@ -179,6 +179,12 @@ struct SettingsView: View {
                 
                 // 关于
                 Section("关于") {
+                    NavigationLink {
+                        PrivacyPolicyView()
+                    } label: {
+                        Text("隐私政策")
+                    }
+
                     HStack {
                         Text("版本")
                         Spacer()

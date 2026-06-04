@@ -68,6 +68,8 @@ class WalkViewModel: ObservableObject {
         claimedMilestoneRewards = 0
         settledUnclaimedRewards = 0
         settledTotalMilestoneRewards = 0
+        settledDailyGoalTreatsEarned = 0
+        settledWeeklyChallengeChanges = []
     }
     
     private func resetFeedingStateIfNeeded(for session: WalkSession) {
@@ -91,6 +93,16 @@ class WalkViewModel: ObservableObject {
             .sink { [weak self] distance in
                 self?.distance = distance
                 self?.checkMilestones()
+            }
+            .store(in: &cancellables)
+
+        locationService.$lastCredibleMovementAt
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] movementDate in
+                guard let self = self, self.isWalking, let movementDate = movementDate else { return }
+                self.lastLocationTimestamp = movementDate
+                self.stoppedDuration = 0
+                self.hasSentStationaryNotification = false
             }
             .store(in: &cancellables)
         
@@ -227,7 +239,7 @@ class WalkViewModel: ObservableObject {
             })
             session.milestoneTreatsEarned = totalTreats
             resetFeedingStateIfNeeded(for: session)
-            storage.addWalkSession(session)
+            _ = storage.addWalkSession(session)
             // 发放所有里程碑零食
             if totalTreats > 0 {
                 storage.addTreats(
@@ -304,7 +316,7 @@ class WalkViewModel: ObservableObject {
     private func checkMaxDuration() {
         guard let startTime = walkStartTime else { return }
         if Date().timeIntervalSince(startTime) >= maxWalkDurationSeconds {
-            endWalk()
+            autoEndWalk()
         }
     }
     
@@ -318,7 +330,7 @@ class WalkViewModel: ObservableObject {
             
             // 20分钟无移动 → 自动结束
             if timeSinceLastUpdate >= stationaryAutoEndSeconds {
-                endWalk()
+                autoEndWalk()
                 return
             }
             
@@ -335,7 +347,6 @@ class WalkViewModel: ObservableObject {
     private func handleSpeedChange(_ speed: Double) {
         guard isWalking else { return }
         
-        lastLocationTimestamp = Date()
         lastKnownSpeed = speed
         
         let state = locationService.getSpeedState()
@@ -351,7 +362,7 @@ class WalkViewModel: ObservableObject {
     }
     
     private func handleStopped() {
-        stoppedDuration += 1
+        stoppedDuration = Date().timeIntervalSince(lastLocationTimestamp ?? walkStartTime ?? Date())
         
         // 静止10分钟 → 发送提醒通知（仅发送一次）
         if stoppedDuration >= stationaryReminderSeconds && !hasSentStationaryNotification {
@@ -364,6 +375,19 @@ class WalkViewModel: ObservableObject {
         } else {
             currentMood = .sniffing
         }
+    }
+
+    private func autoEndWalk() {
+        guard isWalking else { return }
+        endWalk()
+        NotificationCenter.default.post(name: .walkAutoEnded, object: nil)
+    }
+
+    func handleAppWillEnterForeground() {
+        guard isWalking else { return }
+        duration = currentSession?.duration ?? duration
+        checkMaxDuration()
+        checkStationaryByTimestamp()
     }
     
     private func handleWalking() {
@@ -469,6 +493,8 @@ class WalkViewModel: ObservableObject {
     /// 结算时计算的实际奖励结果（供 UI 读取，确保显示与发放一致）
     var settledUnclaimedRewards: Int = 0
     var settledTotalMilestoneRewards: Int = 0
+    var settledDailyGoalTreatsEarned: Int = 0
+    var settledWeeklyChallengeChanges: [WeeklyChallengeProgressChange] = []
 
     func endWalkWithoutDismiss() {
         isWalking = false
@@ -504,7 +530,9 @@ class WalkViewModel: ObservableObject {
             session.isActive = false
             session.milestoneTreatsEarned = milestoneTreatsTotal
             resetFeedingStateIfNeeded(for: session)
-            storage.addWalkSession(session)
+            let storageResult = storage.addWalkSession(session)
+            settledDailyGoalTreatsEarned = storageResult.dailyGoalTreatsEarned
+            settledWeeklyChallengeChanges = storageResult.weeklyChallengeChanges
 
             // 发放所有里程碑奖励（含途中已领取的）
             let finalTreatsTotal = claimedMilestoneRewards + unclaimedTreatsTotal

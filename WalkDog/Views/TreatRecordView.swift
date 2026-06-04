@@ -30,6 +30,15 @@ private struct RewardRecordKindSection: Identifiable {
     
     var id: RewardRecord.RewardKind { kind }
     var total: Int { records.reduce(0) { $0 + $1.amount } }
+    var items: [RewardRecordDisplayItem] {
+        let grouped = Dictionary(grouping: records) { record in
+            RewardRecordDisplayItem.groupKey(for: record)
+        }
+
+        return grouped.values
+            .map { RewardRecordDisplayItem(records: $0.sorted { $0.date > $1.date }) }
+            .sorted { $0.date > $1.date }
+    }
     
     var title: String {
         switch kind {
@@ -37,6 +46,32 @@ private struct RewardRecordKindSection: Identifiable {
         case .treat: return "零食奖励"
         }
     }
+}
+
+private struct RewardRecordDisplayItem: Identifiable {
+    let id: String
+    let records: [RewardRecord]
+
+    init(records: [RewardRecord]) {
+        self.records = records
+        self.id = records.first.map { Self.groupKey(for: $0) } ?? UUID().uuidString
+    }
+
+    static func groupKey(for record: RewardRecord) -> String {
+        [
+            record.kind.rawValue,
+            record.source.rawValue,
+            record.title,
+            record.detail
+        ].joined(separator: "|")
+    }
+
+    var representative: RewardRecord { records[0] }
+    var amount: Int { records.reduce(0) { $0 + $1.amount } }
+    var count: Int { records.count }
+    var date: Date { records.map(\.date).max() ?? representative.date }
+    var firstDate: Date { records.map(\.date).min() ?? representative.date }
+    var lastDate: Date { records.map(\.date).max() ?? representative.date }
 }
 
 struct TreatRecordView: View {
@@ -225,8 +260,8 @@ private struct RewardKindGroupView: View {
             .padding(.bottom, 8)
             
             LazyVGrid(columns: columns, spacing: 8) {
-                ForEach(section.records) { record in
-                    RewardRecordMiniCard(record: record)
+                ForEach(section.items) { item in
+                    RewardRecordMiniCard(item: item)
                 }
             }
             .padding(.horizontal, 14)
@@ -240,7 +275,7 @@ private struct RewardKindGroupView: View {
 }
 
 private struct RewardRecordMiniCard: View {
-    let record: RewardRecord
+    let item: RewardRecordDisplayItem
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -255,7 +290,7 @@ private struct RewardRecordMiniCard: View {
                 
                 Spacer(minLength: 4)
                 
-                Text("+\(record.amount)")
+                Text("+\(item.amount)")
                     .dymonFont(size: 17, weight: .bold)
                     .foregroundColor(kindColor)
                     .lineLimit(1)
@@ -282,6 +317,10 @@ private struct RewardRecordMiniCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
+    private var record: RewardRecord {
+        item.representative
+    }
+
     private var kindColor: Color {
         record.kind == .coin ? RewardRecordStyle.gold : RewardRecordStyle.coral
     }
@@ -302,6 +341,10 @@ private struct RewardRecordMiniCard: View {
     private var footerText: String {
         var pieces: [String] = []
         
+        if item.count > 1 {
+            pieces.append("\(item.count) 次")
+        }
+
         if shouldShowTitleInFooter {
             pieces.append(displayTitle)
         }
@@ -310,7 +353,7 @@ private struct RewardRecordMiniCard: View {
             pieces.append(record.detail)
         }
         
-        pieces.append(timeTitle(record.date))
+        pieces.append(timeRangeTitle)
         return pieces.joined(separator: " · ")
     }
     
@@ -324,6 +367,13 @@ private struct RewardRecordMiniCard: View {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm"
         return formatter.string(from: date)
+    }
+
+    private var timeRangeTitle: String {
+        guard item.count > 1 else { return timeTitle(record.date) }
+        let start = timeTitle(item.firstDate)
+        let end = timeTitle(item.lastDate)
+        return start == end ? start : "\(start)-\(end)"
     }
 }
 

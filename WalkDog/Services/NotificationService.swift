@@ -12,13 +12,17 @@ class NotificationService {
     func requestAuthorization(completion: ((Bool) -> Void)? = nil) {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
             if let error = error {
+                #if DEBUG
                 print("Notification authorization error: \(error.localizedDescription)")
+                #endif
             }
+            #if DEBUG
             if granted {
                 print("通知权限已授权")
             } else {
                 print("通知权限被拒绝，请在系统设置中开启")
             }
+            #endif
             DispatchQueue.main.async {
                 completion?(granted)
             }
@@ -64,7 +68,9 @@ class NotificationService {
         
         UNUserNotificationCenter.current().add(request) { error in
             if let error = error {
+                #if DEBUG
                 print("Failed to send stationary reminder: \(error.localizedDescription)")
+                #endif
             }
         }
     }
@@ -165,7 +171,9 @@ class NotificationService {
             
             guard !identifiersToRemove.isEmpty else { return }
             UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: identifiersToRemove)
+            #if DEBUG
             print("已取消今天剩余的遛狗提醒：已完成 \(completedWalkCount)/\(dailyGoal) 次")
+            #endif
         }
     }
 
@@ -184,7 +192,9 @@ class NotificationService {
 
             if !walkReminders.isEmpty {
                 UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: walkReminders)
+                #if DEBUG
                 print("已抑制今天的 \(walkReminders.count) 个遛狗提醒")
+                #endif
             }
         }
     }

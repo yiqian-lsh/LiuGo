@@ -150,6 +150,7 @@ struct ShopView: View {
     
     private var gachaView: some View {
         let remaining = shopVM.dailyGachaRemaining()
+        let isFirstDrawFree = StorageService.shared.user.dailyGachaCount == 0
         
         return ZStack {
             // 主视觉：扭蛋机图片（滚动中震动效果）
@@ -168,10 +169,29 @@ struct ShopView: View {
                     Button {
                         handleGacha()
                     } label: {
-                        Image("gacha_button")
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .frame(width: 180)
+                        ZStack {
+                            Image("gacha_button")
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(width: 180)
+
+                            if isFirstDrawFree {
+                                Text("首抽免费")
+                                    .dymonFont(size: 13, weight: .bold)
+                                    .foregroundColor(Color(hex: "414625"))
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 4)
+                                    .background(Color(hex: "d5ec26"))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .stroke(Color.white, lineWidth: 2)
+                                    )
+                                    .shadow(color: Color(hex: "414625").opacity(0.18), radius: 4, y: 1)
+                                    .rotationEffect(.degrees(-3))
+                                    .offset(y: 18)
+                            }
+                        }
                     }
                     .disabled(isGachaRolling)
                     .rotationEffect(.degrees(gachaButtonRotation))
@@ -198,7 +218,7 @@ struct ShopView: View {
                         .offset(y: -40)
                         .padding(.bottom, 10)
                 } else {
-                    Text("今日剩余 \(remaining)/\(StorageService.maxDailyGacha) 次")
+                    Text(StorageService.shared.user.dailyGachaCount == 0 ? "今日首抽免费" : "今日剩余 \(remaining)/\(StorageService.maxDailyGacha) 次")
                         .dymonFont(size: 16, weight: .medium)
                         .foregroundColor(Color(hex: "262626"))
                         .offset(y: -40)

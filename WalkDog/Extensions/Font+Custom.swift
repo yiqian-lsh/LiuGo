@@ -9,7 +9,9 @@ enum DymonFont {
         if let uiFont = UIFont(name: fontName, size: size) {
             return Font(uiFont)
         } else {
+            #if DEBUG
             print("Warning: Custom font '\(fontName)' not found, using system font")
+            #endif
             return .system(size: size, weight: weight)
         }
     }

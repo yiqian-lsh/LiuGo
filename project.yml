@@ -9,7 +9,7 @@ options:
 settings:
   base:
     MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "1"
+    CURRENT_PROJECT_VERSION: "5"
     DEVELOPMENT_TEAM: ""
     CODE_SIGN_STYLE: Automatic
 
@@ -63,7 +63,6 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         NSLocationWhenInUseUsageDescription: "LiuGo 会在你开始遛狗后使用定位来记录路线、距离和时长。"
-        NSMotionUsageDescription: "LiuGo需要访问您的运动数据来识别遛狗状态"
         UIBackgroundModes:
           - location
         UIAppFonts:

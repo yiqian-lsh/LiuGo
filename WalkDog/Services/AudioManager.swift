@@ -19,7 +19,9 @@ class AudioManager {
         let sounds = ["eating", "collect-points"]
         for name in sounds {
             guard let url = Bundle.main.url(forResource: name, withExtension: "mp3") else {
+                #if DEBUG
                 print("AudioManager: 找不到 \(name).mp3")
+                #endif
                 continue
             }
             if let player = try? AVAudioPlayer(contentsOf: url) {
@@ -31,7 +33,9 @@ class AudioManager {
     
     func play(_ name: String) {
         guard let player = players[name] else {
+            #if DEBUG
             print("AudioManager: 未预加载音效: \(name)")
+            #endif
             return
         }
         player.volume = 0.3

@@ -51,7 +51,9 @@ struct AnimatedGIFView: UIViewRepresentable {
     private func loadGIF(into imageView: GIFImageView) {
         guard let url = Bundle.main.url(forResource: gifName, withExtension: "gif"),
               let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+            #if DEBUG
             print("Failed to load GIF: \(gifName)")
+            #endif
             return
         }
         

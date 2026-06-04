@@ -34,8 +34,6 @@
 	<true/>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>LiuGo 会在你开始遛狗后使用定位来记录路线、距离和时长。</string>
-	<key>NSMotionUsageDescription</key>
-	<string>LiuGo需要访问您的运动数据来识别遛狗状态</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>Dymon-ShouXieTi.otf</string>

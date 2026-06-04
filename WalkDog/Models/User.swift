@@ -7,7 +7,7 @@ struct DailyTask: Codable, Identifiable {
     let coinReward: Int
     let type: TaskType
     var isCompleted: Bool = false
-    
+
     enum TaskType: String, Codable {
         case signIn         // 完成签到
         case walkOnce        // 遛狗1次
@@ -22,14 +22,14 @@ struct DailyTask: Codable, Identifiable {
         case walk20Min       // 遛狗20分钟+
         case walk30Min       // 遛狗30分钟+
     }
-    
+
     enum TaskCategory: String, CaseIterable {
         case basic    // 基础（签到/遛狗次数）
         case distance // 距离
         case feeding  // 喂食
         case duration // 时长
     }
-    
+
     /// 分类 → 任务池
     static let pools: [TaskCategory: [(type: TaskType, description: String, coinReward: Int)]] = [
         .basic: [
@@ -64,22 +64,22 @@ struct WeeklyChallenge: Codable, Identifiable {
     let target: Int
     var progress: Int = 0
     var isClaimed: Bool = false
-    
+
     enum ChallengeType: String, Codable {
         case walkCount      // 本周遛狗N次
         case signInStreak   // 本周连续签到
         case totalDistance  // 本周总距离
         case totalDuration  // 本周总时长
     }
-    
+
     enum ChallengeCategory: String, CaseIterable {
         case walkCount      // 次数
         case mixed          // 混合（签到/时长）
         case totalDistance  // 距离
     }
-    
+
     var isCompleted: Bool { progress >= target }
-    
+
     /// 分类 → 任务池
     static let categoryPools: [ChallengeCategory: [(id: String, type: ChallengeType, description: String, target: Int, coinReward: Int)]] = [
         .walkCount: [
@@ -100,6 +100,24 @@ struct WeeklyChallenge: Codable, Identifiable {
     ]
 }
 
+struct WeeklyChallengeProgressChange: Identifiable {
+    let id: String
+    let description: String
+    let coinReward: Int
+    let target: Int
+    let previousProgress: Int
+    let currentProgress: Int
+    let isClaimed: Bool
+
+    var progressIncreased: Bool {
+        currentProgress > previousProgress
+    }
+
+    var isCompleted: Bool {
+        currentProgress >= target
+    }
+}
+
 // MARK: - User
 struct User: Codable {
     var coins: Int = 0           // 便便金币
@@ -111,43 +129,43 @@ struct User: Codable {
     var lastTaskResetDate: Date? // 上次任务重置日期（用于每天清零今日完成）
     var signInHistory: [Date] = []
     var claimedMilestoneDays: [Int] = []  // 已领取签到里程碑的天数记录
-    
+
     // 提醒时间 (小时, 0-23) - 支持多个提醒
     var reminderHours: [Int] = [9]
     var reminderMinutes: [Int] = [0]
     var walkReminderEnabled: Bool = true
-    
+
     var hasFedToday: Bool = false  // 今日是否已喂饱（喂5次后标记，遛狗后清除）
     var dailyFeedCount: Int = 0    // 今日喂食次数（用于每日任务判定）
     var hasPendingPoopCoin: Bool = false
-    
+
     // 获取提醒次数
     var reminderCount: Int {
         return reminderHours.count
     }
-    
+
     // 每日随机任务（每天刷新3个）
     var dailyTasks: [DailyTask] = []
     var dailyTasksDate: Date?  // 上次刷新任务的日期
-    
+
     // 周挑战（每周一刷新）
     var weeklyChallenges: [WeeklyChallenge] = []
     var weeklyChallengesDate: Date?  // 上次刷新周挑战的日期
-    
+
     // 每日扭蛋次数限制
     var dailyGachaCount: Int = 0
     var dailyGachaDate: Date?
-    
+
     // 请假条数量（补签卡，断签时自动消耗）
     var excuseNotes: Int = 0
-    
+
     // 历史总览（跨设备同步，WalkSessions 不同步 iCloud）
     var totalWalks: Int = 0
     var totalDistance: Double = 0  // 米
     var totalDuration: TimeInterval = 0  // 秒
-    
+
     static let `default` = User()
-    
+
     // 自定义解码：缺失字段使用默认值，防止新增字段导致旧数据解码失败
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -177,7 +195,7 @@ struct User: Codable {
         totalDistance = try container.decodeIfPresent(Double.self, forKey: .totalDistance) ?? 0
         totalDuration = try container.decodeIfPresent(TimeInterval.self, forKey: .totalDuration) ?? 0
     }
-    
+
     init() {}
 }
 
@@ -185,7 +203,7 @@ struct User: Codable {
 struct SignInMilestone {
     let days: Int
     let coinReward: Int
-    
+
     static let milestones: [SignInMilestone] = [
         SignInMilestone(days: 1, coinReward: 3),
         SignInMilestone(days: 3, coinReward: 10),
@@ -196,7 +214,7 @@ struct SignInMilestone {
         SignInMilestone(days: 100, coinReward: 300),
         SignInMilestone(days: 365, coinReward: 1000),
     ]
-    
+
     static func reward(for streakDays: Int) -> Int {
         for milestone in milestones {
             if streakDays == milestone.days {

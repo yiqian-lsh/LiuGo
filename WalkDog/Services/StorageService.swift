@@ -3,10 +3,10 @@ import Foundation
 // MARK: - Storage Service
 class StorageService: ObservableObject {
     static let shared = StorageService()
-    
+
     private let userDefaults = UserDefaults.standard
     private let cloudStore = NSUbiquitousKeyValueStore.default
-    
+
     // Keys
     private let kUser = "walkdog_user"
     private let kDog = "walkdog_dog"
@@ -17,21 +17,42 @@ class StorageService: ObservableObject {
     private let kStorageSchemaVersion = "liugo_storage_schema_version"
     private let kLocalUpdatedAt = "liugo_local_updated_at"
     private let kCloudUpdatedAt = "liugo_cloud_updated_at"
+    private let kPrivacyConsentAccepted = "liugo_privacy_consent_accepted"
     private let currentStorageSchemaVersion = 2
     private let backupSuffix = ".backup"
     private let corruptSuffix = ".corrupt"
-    
+
     @Published var user: User = .default
     @Published var dog: Dog = .default
     @Published var walkSessions: [WalkSession] = []
     @Published var purchasedItems: Set<String> = []
     @Published var equippedItems: Set<String> = []
     @Published var rewardRecords: [RewardRecord] = []
-    
+
     /// 批量操作中跳过 saveData，由外部统一保存
     private var isBatchingSaves = false
-    
-    private init() {
+    private var isCloudSyncConfigured = false
+
+    struct WalkSessionStorageResult {
+        let savedSession: WalkSession
+        let dailyGoalTreatsEarned: Int
+        let weeklyChallengeChanges: [WeeklyChallengeProgressChange]
+    }
+
+    private init() {}
+
+    var hasAcceptedPrivacyConsent: Bool {
+        userDefaults.bool(forKey: kPrivacyConsentAccepted)
+    }
+
+    func acceptPrivacyConsent() {
+        userDefaults.set(true, forKey: kPrivacyConsentAccepted)
+        loadData()
+    }
+
+    private func configureCloudSyncIfAllowed() {
+        guard hasAcceptedPrivacyConsent, !isCloudSyncConfigured else { return }
+        isCloudSyncConfigured = true
         // 监听 iCloud 推送
         NotificationCenter.default.addObserver(
             self,
@@ -42,7 +63,7 @@ class StorageService: ObservableObject {
         // 首次启动时请求 iCloud 同步
         cloudStore.synchronize()
     }
-    
+
     @objc private func cloudStoreDidChange(_ notification: Notification) {
         guard let reason = notification.userInfo?[NSUbiquitousKeyValueStoreChangeReasonKey] as? Int else { return }
         // ServerChange(0) / InitialSyncChange(1) / QuotaViolationChange(2) / AccountChange(3)
@@ -57,73 +78,76 @@ class StorageService: ObservableObject {
             }
         }
     }
-    
+
     // MARK: - Load & Save
-    
+
     /// 从 iCloud 加载数据（不包含 WalkSessions，避免超 1MB 限制）
     private func loadFromCloud() {
+        guard hasAcceptedPrivacyConsent else { return }
         // User
         if let userData = cloudStore.data(forKey: kUser),
            let decodedUser = try? JSONDecoder().decode(User.self, from: userData) {
             user = decodedUser
         }
-        
+
         // Dog
         if let dogData = cloudStore.data(forKey: kDog),
            let decodedDog = try? JSONDecoder().decode(Dog.self, from: dogData) {
             dog = decodedDog
             if dog.name == "小白" { dog.name = "Lucky"; saveLocal() }
         }
-        
+
         // Purchased Items
         if let items = cloudStore.array(forKey: kPurchasedItems) as? [String] {
             purchasedItems = Set(items)
         }
-        
+
         // Equipped Items
         if let items = cloudStore.array(forKey: kEquippedItems) as? [String] {
             equippedItems = Set(items)
         }
-        
+
         user.dailyTaskGoal = dog.intensity.intValue
     }
-    
+
     private var hasLocalData: Bool {
         userDefaults.data(forKey: kUser) != nil ||
         userDefaults.data(forKey: kDog) != nil ||
         userDefaults.array(forKey: kPurchasedItems) != nil ||
         userDefaults.array(forKey: kEquippedItems) != nil
     }
-    
+
     private func ensureLocalTimestampForExistingData() {
         guard userDefaults.object(forKey: kLocalUpdatedAt) == nil, hasLocalData else { return }
         userDefaults.set(Date().timeIntervalSince1970, forKey: kLocalUpdatedAt)
     }
-    
+
     private func markLocalUpdated() {
         userDefaults.set(Date().timeIntervalSince1970, forKey: kLocalUpdatedAt)
     }
-    
+
     /// 仅当云端有明确更新时才覆盖本地，避免旧云数据回写造成金币/装扮丢失。
     private func loadFromCloudIfNewer() {
+        guard hasAcceptedPrivacyConsent else { return }
         guard cloudStore.data(forKey: kUser) != nil else { return }
-        
+
         let cloudUpdatedAt = cloudStore.double(forKey: kCloudUpdatedAt)
         let localUpdatedAt = userDefaults.double(forKey: kLocalUpdatedAt)
-        
+
         if cloudUpdatedAt == 0, hasLocalData {
             return
         }
-        
+
         guard !hasLocalData || cloudUpdatedAt >= localUpdatedAt else { return }
         loadFromCloud()
         userDefaults.set(cloudUpdatedAt > 0 ? cloudUpdatedAt : Date().timeIntervalSince1970, forKey: kLocalUpdatedAt)
     }
-    
+
     /// 首次启动：如果本地有数据而云端没有，将本地推送到云端
     private func migrateLocalToCloudIfNeeded() {
+        guard hasAcceptedPrivacyConsent else { return }
         if cloudStore.data(forKey: kUser) != nil { return }
-        
+
         // 云端无数据，推送本地（不包含 WalkSessions，避免超 1MB）
         if let encodedUser = userDefaults.data(forKey: kUser) {
             cloudStore.set(encodedUser, forKey: kUser)
@@ -139,44 +163,55 @@ class StorageService: ObservableObject {
         cloudStore.set(userDefaults.double(forKey: kLocalUpdatedAt), forKey: kCloudUpdatedAt)
         cloudStore.synchronize()
     }
-    
+
     func loadData() {
+        configureCloudSyncIfAllowed()
+
         // 1. 先从本地加载（立即可用）
         loadLocal()
         ensureLocalTimestampForExistingData()
-        
+
         // 2. 首次：云端无数据时，将本地数据推送到云端
-        migrateLocalToCloudIfNeeded()
+        if hasAcceptedPrivacyConsent {
+            migrateLocalToCloudIfNeeded()
+        }
         
         // 3. 尝试从 iCloud 恢复明确更新的数据
-        loadFromCloudIfNewer()
+        if hasAcceptedPrivacyConsent {
+            loadFromCloudIfNewer()
+        }
         runStorageMigrationsIfNeeded()
         sanitizeLoadedData()
-        
+
         // 4. 保存到本地确保一致
+        ensureWeeklyChallengesReady()
         saveLocal()
     }
-    
+
     /// App 从后台回到前台时调用：检查跨天/跨周刷新 + 同步 iCloud
     func onAppWillEnterForeground() {
+        guard hasAcceptedPrivacyConsent else { return }
+        configureCloudSyncIfAllowed()
+
         // 从 iCloud 拉取明确更新的数据（其他设备可能有改动）
         loadFromCloudIfNewer()
         runStorageMigrationsIfNeeded()
         sanitizeLoadedData()
         saveLocal()
-        
+
         // 检查并刷新每日任务、周挑战
         checkAndRefreshTimeBasedTasks()
-        
+        ensureWeeklyChallengesReady()
+
         // 推送到云端
         saveToCloud()
     }
-    
+
     /// 检查跨天/跨周，自动刷新任务
     private func checkAndRefreshTimeBasedTasks() {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
-        
+
         // 检查是否跨天
         if let lastDate = user.dailyTasksDate {
             let lastDay = calendar.startOfDay(for: lastDate)
@@ -188,7 +223,7 @@ class StorageService: ObservableObject {
                 refreshDailyTasks()
             }
         }
-        
+
         // 检查是否跨周
         let now = Date()
         if let lastDate = user.weeklyChallengesDate {
@@ -196,42 +231,44 @@ class StorageService: ObservableObject {
                 || calendar.component(.yearForWeekOfYear, from: lastDate) != calendar.component(.yearForWeekOfYear, from: now) {
                 refreshWeeklyChallenges()
             }
+        } else {
+            refreshWeeklyChallenges()
         }
     }
-    
+
     private func loadLocal() {
         user = decodeLocal(User.self, forKey: kUser, fallback: .default)
-        
+
         dog = decodeLocal(Dog.self, forKey: kDog, fallback: .default)
         if dog.name == "小白" {
             dog.name = "Lucky"
         }
-        
+
         walkSessions = decodeLocal([WalkSession].self, forKey: kWalkSessions, fallback: [])
         rewardRecords = decodeLocal([RewardRecord].self, forKey: kRewardRecords, fallback: [])
-        
+
         // Load Purchased Items
         if let items = userDefaults.stringArray(forKey: kPurchasedItems) {
             purchasedItems = Set(items)
         }
-        
+
         // Load Equipped Items
         if let items = userDefaults.stringArray(forKey: kEquippedItems) {
             equippedItems = Set(items)
         }
-        
+
         runStorageMigrationsIfNeeded()
         sanitizeLoadedData()
         migrateLegacyRewardRecordsIfNeeded()
     }
-    
+
     func saveData() {
         guard !isBatchingSaves else { return }
         markLocalUpdated()
         saveLocal()
         saveToCloud()
     }
-    
+
     /// 仅写入本地 UserDefaults（不触发 iCloud）
     private func saveLocal() {
         setEncoded(user, forKey: kUser)
@@ -242,9 +279,10 @@ class StorageService: ObservableObject {
         userDefaults.set(Array(equippedItems), forKey: kEquippedItems)
         userDefaults.set(currentStorageSchemaVersion, forKey: kStorageSchemaVersion)
     }
-    
+
     /// 仅写入 iCloud（不包含 WalkSessions，避免超 1MB 限制）
     private func saveToCloud() {
+        guard hasAcceptedPrivacyConsent else { return }
         if let encodedUser = try? JSONEncoder().encode(user) {
             cloudStore.set(encodedUser, forKey: kUser)
         }
@@ -256,7 +294,7 @@ class StorageService: ObservableObject {
         cloudStore.set(userDefaults.double(forKey: kLocalUpdatedAt), forKey: kCloudUpdatedAt)
         cloudStore.synchronize()
     }
-    
+
     private func decodeLocal<T: Decodable>(_ type: T.Type, forKey key: String, fallback: T) -> T {
         let decoder = JSONDecoder()
         if let data = userDefaults.data(forKey: key) {
@@ -265,17 +303,17 @@ class StorageService: ObservableObject {
             }
             preserveCorruptData(data, forKey: key)
         }
-        
+
         let backupKey = key + backupSuffix
         if let backupData = userDefaults.data(forKey: backupKey),
            let decoded = try? decoder.decode(T.self, from: backupData) {
             userDefaults.set(backupData, forKey: key)
             return decoded
         }
-        
+
         return fallback
     }
-    
+
     private func setEncoded<T: Encodable>(_ value: T, forKey key: String) {
         guard let encoded = try? JSONEncoder().encode(value) else { return }
         if let existing = userDefaults.data(forKey: key), existing != encoded {
@@ -283,25 +321,25 @@ class StorageService: ObservableObject {
         }
         userDefaults.set(encoded, forKey: key)
     }
-    
+
     private func preserveCorruptData(_ data: Data, forKey key: String) {
         let corruptKey = key + corruptSuffix
         if userDefaults.data(forKey: corruptKey) == nil {
             userDefaults.set(data, forKey: corruptKey)
         }
     }
-    
+
     private func runStorageMigrationsIfNeeded() {
         let storedVersion = userDefaults.integer(forKey: kStorageSchemaVersion)
         guard storedVersion < currentStorageSchemaVersion else { return }
-        
+
         if user.totalWalks == 0 && !walkSessions.isEmpty {
             let completed = walkSessions.filter { $0.isTaskCompleted }
             user.totalWalks = completed.count
             user.totalDistance = completed.reduce(0) { $0 + $1.distance }
             user.totalDuration = completed.reduce(0) { $0 + $1.duration }
         }
-        
+
         rewardRecords = rewardRecords.map { record in
             guard record.title == "遛狗里程碑" else { return record }
             return RewardRecord(
@@ -315,10 +353,10 @@ class StorageService: ObservableObject {
                 contextID: record.contextID
             )
         }
-        
+
         userDefaults.set(currentStorageSchemaVersion, forKey: kStorageSchemaVersion)
     }
-    
+
     private func sanitizeLoadedData() {
         user.coins = max(0, user.coins)
         user.treats = max(0, user.treats)
@@ -330,13 +368,13 @@ class StorageService: ObservableObject {
         user.totalDistance = max(0, user.totalDistance)
         user.totalDuration = max(0, user.totalDuration)
         user.excuseNotes = min(max(0, user.excuseNotes), 30)
-        
+
         walkSessions = Array(
             Dictionary(grouping: walkSessions, by: \.id)
                 .compactMap { $0.value.first }
         )
         .sorted { $0.startTime < $1.startTime }
-        
+
         let validOutfitIDs = Set(ShopItem.outfits.map(\.id))
         let validPropIDs = Set(ShopItem.props.map(\.id))
         purchasedItems = purchasedItems.intersection(validOutfitIDs.union(validPropIDs))
@@ -423,25 +461,25 @@ class StorageService: ObservableObject {
             }
         }
     }
-    
+
     // MARK: - Daily Random Tasks
-    
+
     /// 每天从4个分类中随机选3个，每分类各抽1个
     func refreshDailyTasks() {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
-        
+
         if let lastDate = user.dailyTasksDate {
             let lastDay = calendar.startOfDay(for: lastDate)
             if lastDay >= today { return }
         }
-        
+
         // 重置每日喂食计数（新旧天交替）
         user.dailyFeedCount = 0
-        
+
         // 随机选3个分类
         let selectedCategories = DailyTask.TaskCategory.allCases.shuffled().prefix(3)
-        
+
         user.dailyTasks = selectedCategories.enumerated().map { i, category in
             guard let pool = DailyTask.pools[category],
                   let task = pool.randomElement() else {
@@ -458,7 +496,7 @@ class StorageService: ObservableObject {
         user.dailyTasksDate = Date()
         saveData()
     }
-    
+
     @discardableResult
     func updateDailyTasksAfterWalk(distance: Double, duration: TimeInterval) -> Int {
         var totalCoins = 0
@@ -497,7 +535,7 @@ class StorageService: ObservableObject {
         if totalCoins > 0 { saveData() }
         return totalCoins
     }
-    
+
     /// 今日已完成的遛狗次数
     func todayCompletedWalkCount() -> Int {
         let calendar = Calendar.current
@@ -507,7 +545,7 @@ class StorageService: ObservableObject {
             return session.isTaskCompleted && calendar.startOfDay(for: endTime) == today
         }.count
     }
-    
+
     private func currentDayCompletedWalkStats(
         includingAdditionalDistance distance: Double = 0,
         additionalDuration duration: TimeInterval = 0,
@@ -519,13 +557,13 @@ class StorageService: ObservableObject {
             guard let endTime = session.endTime else { return false }
             return session.isTaskCompleted && calendar.startOfDay(for: endTime) == today
         }
-        
+
         let walkCount = completedSessionsToday.count + additionalWalkCount
         let totalDistance = completedSessionsToday.reduce(distance) { $0 + $1.distance }
         let totalDuration = completedSessionsToday.reduce(duration) { $0 + $1.duration }
         return (walkCount, totalDistance, totalDuration)
     }
-    
+
     @discardableResult
     func updateDailyTasksAfterSignIn() -> Int {
         for i in 0..<user.dailyTasks.count {
@@ -546,7 +584,7 @@ class StorageService: ObservableObject {
         }
         return 0
     }
-    
+
     func completeDailyTask(type: DailyTask.TaskType) {
         for i in 0..<user.dailyTasks.count {
             if !user.dailyTasks[i].isCompleted && user.dailyTasks[i].type == type {
@@ -564,20 +602,21 @@ class StorageService: ObservableObject {
             }
         }
     }
-    
+
     // MARK: - Weekly Challenges
-    
+
     /// 每周从3个分类各抽1个
     func refreshWeeklyChallenges() {
         let calendar = Calendar.current
         let now = Date()
         if let lastDate = user.weeklyChallengesDate {
             if calendar.component(.weekOfYear, from: lastDate) == calendar.component(.weekOfYear, from: now),
-               calendar.component(.yearForWeekOfYear, from: lastDate) == calendar.component(.yearForWeekOfYear, from: now) {
+               calendar.component(.yearForWeekOfYear, from: lastDate) == calendar.component(.yearForWeekOfYear, from: now),
+               !user.weeklyChallenges.isEmpty {
                 return
             }
         }
-        
+
         user.weeklyChallenges = WeeklyChallenge.ChallengeCategory.allCases.compactMap { category in
             guard let pool = WeeklyChallenge.categoryPools[category],
                   let wc = pool.randomElement() else { return nil }
@@ -586,69 +625,143 @@ class StorageService: ObservableObject {
         user.weeklyChallengesDate = Date()
         saveData()
     }
-    
-    func updateWeeklyChallengesAfterWalk(distance: Double, duration: TimeInterval) {
+
+    func ensureWeeklyChallengesReady() {
+        refreshWeeklyChallenges()
+        recalculateWeeklyChallengesProgress()
+    }
+
+    private func recalculateWeeklyChallengesProgress(includingAdditionalSession session: WalkSession? = nil) {
+        let stats = currentWeekCompletedWalkStats(includingAdditionalSession: session)
         var changed = false
-        let weeklyStats = currentWeekCompletedWalkStats(
-            includingAdditionalDistance: distance,
-            additionalDuration: duration
-        )
-        
+
         for i in 0..<user.weeklyChallenges.count {
-            var wc = user.weeklyChallenges[i]
-            if wc.isClaimed { continue }
-            switch wc.type {
-            case .walkCount:
-                wc.progress += 1
-            case .totalDistance:
-                wc.progress = min(Int(weeklyStats.totalDistance / 1000), wc.target)
-            case .totalDuration:
-                wc.progress = min(Int(weeklyStats.totalDuration / 60), wc.target)
-            default: break
+            var challenge = user.weeklyChallenges[i]
+            let newProgress = weeklyProgress(for: challenge, stats: stats)
+            if challenge.progress != newProgress {
+                challenge.progress = newProgress
+                user.weeklyChallenges[i] = challenge
+                changed = true
             }
-            if wc.type == .walkCount {
-                wc.progress = min(wc.progress, wc.target)
-            }
-            user.weeklyChallenges[i] = wc
+        }
+
+        if autoClaimCompletedWeeklyChallenges() {
             changed = true
         }
+
         if changed { saveData() }
     }
-    
+
+    private func weeklyProgressChanges(
+        before: [WeeklyChallenge],
+        after: [WeeklyChallenge]
+    ) -> [WeeklyChallengeProgressChange] {
+        after.compactMap { current in
+            guard let previous = before.first(where: { $0.id == current.id }) else { return nil }
+            return WeeklyChallengeProgressChange(
+                id: current.id,
+                description: current.description,
+                coinReward: current.coinReward,
+                target: current.target,
+                previousProgress: previous.progress,
+                currentProgress: current.progress,
+                isClaimed: current.isClaimed
+            )
+        }
+    }
+
+    func updateWeeklyChallengesAfterWalk(distance: Double, duration: TimeInterval) {
+        recalculateWeeklyChallengesProgress()
+    }
+
     private func currentWeekCompletedWalkStats(
         includingAdditionalDistance distance: Double = 0,
-        additionalDuration duration: TimeInterval = 0
-    ) -> (totalDistance: Double, totalDuration: TimeInterval) {
+        additionalDuration duration: TimeInterval = 0,
+        includingAdditionalSession additionalSession: WalkSession? = nil
+    ) -> (walkCount: Int, totalDistance: Double, totalDuration: TimeInterval, signInCount: Int) {
         let calendar = Calendar.current
         let now = Date()
         let currentWeek = calendar.component(.weekOfYear, from: now)
         let currentWeekYear = calendar.component(.yearForWeekOfYear, from: now)
-        
+
         let completedSessionsThisWeek = walkSessions.filter { session in
             guard session.isTaskCompleted, let endTime = session.endTime else { return false }
             return calendar.component(.weekOfYear, from: endTime) == currentWeek
                 && calendar.component(.yearForWeekOfYear, from: endTime) == currentWeekYear
         }
-        
-        let totalDistance = completedSessionsThisWeek.reduce(distance) { $0 + $1.distance }
-        let totalDuration = completedSessionsThisWeek.reduce(duration) { $0 + $1.duration }
-        return (totalDistance, totalDuration)
+
+        var walkCount = completedSessionsThisWeek.count
+        var totalDistance = completedSessionsThisWeek.reduce(distance) { $0 + $1.distance }
+        var totalDuration = completedSessionsThisWeek.reduce(duration) { $0 + $1.duration }
+
+        if let additionalSession,
+           additionalSession.isTaskCompleted,
+           let endTime = additionalSession.endTime,
+           calendar.component(.weekOfYear, from: endTime) == currentWeek,
+           calendar.component(.yearForWeekOfYear, from: endTime) == currentWeekYear {
+            walkCount += 1
+            totalDistance += additionalSession.distance
+            totalDuration += additionalSession.duration
+        }
+
+        let signInCount = signInHistoryThisWeek(currentWeek: currentWeek, currentWeekYear: currentWeekYear).count
+        return (walkCount, totalDistance, totalDuration, signInCount)
     }
-    
-    func updateWeeklyChallengesAfterSignIn() {
-        for i in 0..<user.weeklyChallenges.count {
-            var wc = user.weeklyChallenges[i]
-            if wc.isClaimed || wc.type != .signInStreak { continue }
-            wc.progress = min(wc.progress + 1, wc.target)
-            user.weeklyChallenges[i] = wc
-            saveData()
-            return
+
+    private func signInHistoryThisWeek(currentWeek: Int, currentWeekYear: Int) -> [Date] {
+        let calendar = Calendar.current
+        return user.signInHistory.filter { date in
+            calendar.component(.weekOfYear, from: date) == currentWeek
+                && calendar.component(.yearForWeekOfYear, from: date) == currentWeekYear
         }
     }
-    
+
+    private func weeklyProgress(
+        for challenge: WeeklyChallenge,
+        stats: (walkCount: Int, totalDistance: Double, totalDuration: TimeInterval, signInCount: Int)
+    ) -> Int {
+        switch challenge.type {
+        case .walkCount:
+            return min(stats.walkCount, challenge.target)
+        case .totalDistance:
+            return min(Int(stats.totalDistance / 1000), challenge.target)
+        case .totalDuration:
+            return min(Int(stats.totalDuration / 60), challenge.target)
+        case .signInStreak:
+            return min(stats.signInCount, challenge.target)
+        }
+    }
+
+    func updateWeeklyChallengesAfterSignIn() {
+        recalculateWeeklyChallengesProgress()
+    }
+
     func claimWeeklyChallenge(_ challengeId: String) -> Bool {
         guard let idx = user.weeklyChallenges.firstIndex(where: { $0.id == challengeId && !$0.isClaimed && $0.isCompleted }) else { return false }
+        return claimWeeklyChallenge(at: idx)
+    }
+
+    @discardableResult
+    private func autoClaimCompletedWeeklyChallenges() -> Bool {
+        var didClaim = false
+
+        for idx in user.weeklyChallenges.indices {
+            if user.weeklyChallenges[idx].isCompleted && !user.weeklyChallenges[idx].isClaimed {
+                didClaim = claimWeeklyChallenge(at: idx) || didClaim
+            }
+        }
+
+        return didClaim
+    }
+
+    @discardableResult
+    private func claimWeeklyChallenge(at idx: Int) -> Bool {
+        guard user.weeklyChallenges.indices.contains(idx),
+              !user.weeklyChallenges[idx].isClaimed,
+              user.weeklyChallenges[idx].isCompleted else { return false }
+
         let challenge = user.weeklyChallenges[idx]
+        user.weeklyChallenges[idx].isClaimed = true
         addCoins(
             challenge.coinReward,
             source: .weeklyChallenge,
@@ -656,13 +769,11 @@ class StorageService: ObservableObject {
             detail: challenge.description,
             contextID: "weekly-challenge:\(challenge.id):\(user.weeklyChallengesDate?.timeIntervalSince1970 ?? 0)"
         )
-        user.weeklyChallenges[idx].isClaimed = true
-        saveData()
         return true
     }
-    
+
     // MARK: - User Operations
-    
+
     func addCoins(
         _ amount: Int,
         source: RewardRecord.RewardSource? = nil,
@@ -686,7 +797,7 @@ class StorageService: ObservableObject {
         }
         saveData()
     }
-    
+
     func subtractCoins(_ amount: Int) -> Bool {
         if user.coins >= amount {
             user.coins -= amount
@@ -695,7 +806,7 @@ class StorageService: ObservableObject {
         }
         return false
     }
-    
+
     func addTreats(
         _ amount: Int,
         source: RewardRecord.RewardSource? = nil,
@@ -719,7 +830,7 @@ class StorageService: ObservableObject {
         }
         saveData()
     }
-    
+
     func subtractTreats(_ amount: Int) -> Bool {
         if user.treats >= amount {
             user.treats -= amount
@@ -728,11 +839,11 @@ class StorageService: ObservableObject {
         }
         return false
     }
-    
+
     // MARK: - Daily Gacha Limit
-    
+
     static let maxDailyGacha = 3
-    
+
     /// 返回今日剩余扭蛋次数，跨天自动重置
     func dailyGachaRemaining() -> Int {
         let today = Calendar.current.startOfDay(for: Date())
@@ -746,7 +857,7 @@ class StorageService: ObservableObject {
         }
         return max(0, Self.maxDailyGacha - user.dailyGachaCount)
     }
-    
+
     /// 记录一次扭蛋，返回是否成功（未达上限）
     @discardableResult
     func recordGacha() -> Bool {
@@ -757,7 +868,7 @@ class StorageService: ObservableObject {
         saveData()
         return true
     }
-    
+
     /// 用零食兑换便便金币，兑换比例 5:1
     func convertTreatsToCoins(_ treatsAmount: Int) -> Bool {
         guard treatsAmount > 0, user.treats >= treatsAmount else { return false }
@@ -774,22 +885,22 @@ class StorageService: ObservableObject {
         saveData()
         return true
     }
-    
+
     // MARK: - Sign-in Operations
-    
+
     /// 签到（仅累计天数，不自动发放金币奖励）
     /// 返回: (streakContinued, milestoneReward)，milestoneReward 为里程碑奖励金币数（>0 表示需用户在 UI 中点击领取）
     func signIn() -> (streakContinued: Bool, milestoneReward: Int)? {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
-        
+
         // 检查今天是否已经签到
         if let lastDate = user.lastSignInDate {
             let lastSignIn = calendar.startOfDay(for: lastDate)
             if lastSignIn == today {
                 return nil // 今天已经签到
             }
-            
+
             // 检查是否是连续的
             let yesterday = calendar.date(byAdding: .day, value: -1, to: today)!
             if lastSignIn == yesterday {
@@ -808,17 +919,17 @@ class StorageService: ObservableObject {
         } else {
             user.streakDays = 1 // 第一次签到
         }
-        
+
         user.lastSignInDate = Date()
         user.signInHistory.append(Date())
-        
+
         // 计算里程碑奖励（但不发放，由 UI 点击领取）
         let reward = SignInMilestone.reward(for: user.streakDays)
-        
+
         saveData()
         return (user.streakDays > 1, reward)
     }
-    
+
     /// 领取签到里程碑奖励
     func claimSignInMilestoneReward(_ reward: Int) {
         guard reward > 0 else { return }
@@ -841,26 +952,33 @@ class StorageService: ObservableObject {
         }
         saveData()
     }
-    
+
     // MARK: - Walk Session Operations
-    
-    func addWalkSession(_ session: WalkSession) {
+
+    @discardableResult
+    func addWalkSession(_ session: WalkSession) -> WalkSessionStorageResult {
         isBatchingSaves = true
-        
+
         var updatedSession = session
-        
+        var dailyGoalTreatsEarned = 0
+        var weeklyChanges: [WeeklyChallengeProgressChange] = []
+
         // 如果遛狗成功，更新每日随机任务和周挑战
         if session.isTaskCompleted {
+            ensureWeeklyChallengesReady()
+            let weeklyBefore = user.weeklyChallenges
+            let completedWalksBefore = todayCompletedWalkCount()
+            let dailyGoal = max(1, user.dailyTaskGoal)
+
             refreshDailyTasks()
             let walkCoins = updateDailyTasksAfterWalk(distance: session.distance, duration: session.duration)
             updatedSession.dailyTaskCoinsEarned = walkCoins
-            updateWeeklyChallengesAfterWalk(distance: session.distance, duration: session.duration)
-            
+
             // 累加历史总览
             user.totalWalks += 1
             user.totalDistance += session.distance
             user.totalDuration += session.duration
-            
+
             // 自动签到（如果今天还没签到）
             if !hasSignedInToday {
                 if signIn() != nil {
@@ -869,13 +987,34 @@ class StorageService: ObservableObject {
                     updateWeeklyChallengesAfterSignIn()
                 }
             }
+
+            if completedWalksBefore < dailyGoal && completedWalksBefore + 1 >= dailyGoal {
+                dailyGoalTreatsEarned = 10
+                let dayKey = Calendar.current.startOfDay(for: session.endTime ?? Date()).timeIntervalSince1970
+                addTreats(
+                    dailyGoalTreatsEarned,
+                    source: .dailyTask,
+                    title: "强度目标奖励",
+                    detail: "今日完成 \(dailyGoal)/\(dailyGoal) 次遛狗",
+                    contextID: "daily-walk-goal:\(Int(dayKey)):\(dailyGoal)"
+                )
+            }
+
+            recalculateWeeklyChallengesProgress(includingAdditionalSession: session)
+            weeklyChanges = weeklyProgressChanges(before: weeklyBefore, after: user.weeklyChallenges)
         }
-        
+
         walkSessions.append(updatedSession)
         isBatchingSaves = false
         saveData()
+
+        return WalkSessionStorageResult(
+            savedSession: updatedSession,
+            dailyGoalTreatsEarned: dailyGoalTreatsEarned,
+            weeklyChallengeChanges: weeklyChanges
+        )
     }
-    
+
     // 检查今天是否已经签到
     private var hasSignedInToday: Bool {
         let calendar = Calendar.current
@@ -895,30 +1034,30 @@ class StorageService: ObservableObject {
             saveData()
         }
     }
-    
+
     // MARK: - Shop Operations
-    
+
     func purchaseItem(_ itemId: String, price: Int) -> Bool {
         guard subtractCoins(price) else { return false }
         purchasedItems.insert(itemId)
         saveData()
         return true
     }
-    
+
     func equipItem(_ itemId: String) {
         equippedItems.insert(itemId)
         saveData()
     }
-    
+
     func unequipItem(_ itemId: String) {
         equippedItems.remove(itemId)
         saveData()
     }
-    
+
     func isItemPurchased(_ itemId: String) -> Bool {
         return purchasedItems.contains(itemId)
     }
-    
+
     func isItemEquipped(_ itemId: String) -> Bool {
         return equippedItems.contains(itemId)
     }

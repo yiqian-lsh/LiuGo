@@ -77,6 +77,7 @@ class LocationService: NSObject, ObservableObject {
     @Published var currentSpeed: Double = 0
     @Published var authorizationStatus: CLAuthorizationStatus = .notDetermined
     @Published var trackingState: TrackingState = .idle
+    @Published var lastCredibleMovementAt: Date?
     
     private var lastLocation: CLLocation?
     
@@ -128,8 +129,14 @@ class LocationService: NSObject, ObservableObject {
     private var pendingStart: Bool = false
     /// 启动时间戳，用于忽略冷启动前几秒的漂移数据
     private var trackingStartDate: Date?
+    private var hasPostStartupAnchor = false
     /// 冷启动稳定期（秒），此期间内不累计距离，仅更新 lastLocation
-    private let stabilizationPeriod: TimeInterval = 5
+    private let stabilizationPeriod: TimeInterval = 8
+    private let maxLocationAge: TimeInterval = 12
+    private let maxAcceptedHorizontalAccuracy: CLLocationAccuracy = 100
+    private let maxStartupHorizontalAccuracy: CLLocationAccuracy = 65
+    private let maxCredibleStepDistance: CLLocationDistance = 250
+    private let maxCredibleWalkingSpeed: CLLocationSpeed = 6
     
     func startTracking() {
         let mgr = ensureManager()
@@ -142,7 +149,9 @@ class LocationService: NSObject, ObservableObject {
             return
         case .denied, .restricted:
             trackingState = mgr.authorizationStatus == .denied ? .permissionDenied : .permissionRestricted
+            #if DEBUG
             print("Location not authorized — 请在设置中开启定位权限以记录遛狗路线")
+            #endif
             return
         case .authorizedAlways, .authorizedWhenInUse:
             break
@@ -155,8 +164,10 @@ class LocationService: NSObject, ObservableObject {
         lastLocation = nil
         currentLocation = nil
         currentSpeed = 0
+        lastCredibleMovementAt = Date()
         trackingState = .searching
         trackingStartDate = Date()
+        hasPostStartupAnchor = false
         mgr.allowsBackgroundLocationUpdates = true
         mgr.pausesLocationUpdatesAutomatically = false
         mgr.startUpdatingLocation()
@@ -165,6 +176,7 @@ class LocationService: NSObject, ObservableObject {
     func stopTracking() {
         isTracking = false
         trackingStartDate = nil
+        hasPostStartupAnchor = false
         if trackingState != .permissionDenied && trackingState != .permissionRestricted {
             trackingState = .idle
         }
@@ -172,8 +184,19 @@ class LocationService: NSObject, ObservableObject {
         locationManager?.allowsBackgroundLocationUpdates = false
     }
     
+    private func isStaleLocation(_ location: CLLocation) -> Bool {
+        if abs(Date().timeIntervalSince(location.timestamp)) > maxLocationAge {
+            return true
+        }
+        if let startDate = trackingStartDate,
+           location.timestamp < startDate.addingTimeInterval(-2) {
+            return true
+        }
+        return false
+    }
+
     // MARK: - Speed Classification
-    
+
     enum SpeedState {
         case stopped
         case walking
@@ -203,7 +226,9 @@ class LocationService: NSObject, ObservableObject {
 extension LocationService: CLLocationManagerDelegate {
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         authorizationStatus = manager.authorizationStatus
+        #if DEBUG
         print("Location authorization changed: \(authorizationStatus.rawValue)")
+        #endif
         
         if isAuthorized && pendingStart {
             pendingStart = false
@@ -220,16 +245,20 @@ extension LocationService: CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let location = locations.last else { return }
         
-        // 室内 GPS 精度通常 50~200m，放宽过滤至 200m 以保证室内也能记录轨迹
-        guard location.horizontalAccuracy >= 0 && location.horizontalAccuracy < 200 else {
+        guard !isStaleLocation(location) else {
+            if isTracking {
+                trackingState = .searching
+            }
+            return
+        }
+        
+        guard location.horizontalAccuracy >= 0 && location.horizontalAccuracy <= maxAcceptedHorizontalAccuracy else {
             if isTracking {
                 trackingState = .poorSignal
             }
             return
         }
-        
-        currentLocation = location
-        
+
         let rawSpeed = location.speed >= 0 ? location.speed : 0
         currentSpeed = rawSpeed
         
@@ -238,8 +267,21 @@ extension LocationService: CLLocationManagerDelegate {
         // 冷启动前 stabilizationPeriod 秒不累计距离，仅更新位置锚点
         // 目的是避免 GPS 刚启动时的大漂移被误算为位移
         if let startDate = trackingStartDate, Date().timeIntervalSince(startDate) < stabilizationPeriod {
+            if location.horizontalAccuracy <= maxStartupHorizontalAccuracy {
+                lastLocation = location
+                currentLocation = location
+                trackingState = .searching
+            } else {
+                trackingState = .poorSignal
+            }
+            return
+        }
+
+        if !hasPostStartupAnchor {
             lastLocation = location
-            trackingState = .searching
+            currentLocation = location
+            hasPostStartupAnchor = true
+            trackingState = .tracking
             return
         }
         
@@ -247,35 +289,41 @@ extension LocationService: CLLocationManagerDelegate {
             let distance = location.distance(from: last)
             let seconds = max(location.timestamp.timeIntervalSince(last.timestamp), 1)
             let impliedSpeed = distance / seconds
+            let accuracyAllowance = max(location.horizontalAccuracy + last.horizontalAccuracy, 20)
+            let isLargeJump = distance > max(maxCredibleStepDistance, accuracyAllowance * 3)
+            let isTooFastForWalk = distance > 80 && impliedSpeed > maxCredibleWalkingSpeed
             
-            if distance > 120 && impliedSpeed > 8 {
+            if isLargeJump || isTooFastForWalk {
                 trackingState = .abnormalDistance
-                lastLocation = location
                 return
             }
             
-            // 室内场景：精度差 > 100m，漂移大，但走动仍会产生位置变化
-            // 放宽累计门槛：精度差时只累加大于 15m 的位移，精度好时大于 5m 就累计
-            let accuracyThreshold: Double = location.horizontalAccuracy > 100 ? 15 : 5
+            let accuracyThreshold = max(8, min(25, location.horizontalAccuracy * 0.25))
             
             if distance > accuracyThreshold {
                 totalDistance += distance
                 lastLocation = location
+                currentLocation = location
+                lastCredibleMovementAt = Date()
                 trackingState = .tracking
             } else if distance > 3 {
                 // 微小位移（3-15m）：只更新位置不累计距离（减少漂移噪声）
                 lastLocation = location
+                currentLocation = location
                 trackingState = .tracking
             }
             // <3m 的漂移完全忽略
         } else {
             lastLocation = location
+            currentLocation = location
             trackingState = .tracking
         }
     }
     
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         trackingState = .locationFailed
+        #if DEBUG
         print("Location error: \(error.localizedDescription)")
+        #endif
     }
 }

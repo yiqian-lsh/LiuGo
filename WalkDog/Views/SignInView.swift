@@ -59,6 +59,13 @@ struct SignInView: View {
         return SignInMilestone.reward(for: pendingMilestoneDays)
     }
 
+    private var milestoneScrollAnchorDays: Int {
+        let milestones = SignInMilestone.milestones
+        let claimedDays = Set(storage.user.claimedMilestoneDays)
+        let anchorIndex = milestones.lastIndex { claimedDays.contains($0.days) } ?? 0
+        return milestones[anchorIndex].days
+    }
+
     var body: some View {
         NavigationView {
             ScrollView {
@@ -92,7 +99,7 @@ struct SignInView: View {
             }
             .onAppear {
                 buildSignedDates()
-                storage.refreshWeeklyChallenges()
+                storage.ensureWeeklyChallengesReady()
             }
             // 签到奖励弹窗
             .alert("签到奖励", isPresented: $showRewardAlert) {
@@ -378,19 +385,40 @@ struct SignInView: View {
                 .font(.system(size: 16, weight: .bold))
                 .foregroundColor(SignInViewStyle.textPrimary)
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 16) {
-                    ForEach(SignInMilestone.milestones, id: \.days) { milestone in
-                        milestoneItem(milestone)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 16) {
+                        ForEach(SignInMilestone.milestones, id: \.days) { milestone in
+                            milestoneItem(milestone)
+                                .id(milestone.days)
+                        }
                     }
+                    .padding(.horizontal, 2)
                 }
-                .padding(.horizontal, 2)
+                .onAppear {
+                    scrollMilestonesToCurrentAnchor(proxy, animated: false)
+                }
+                .onChange(of: storage.user.claimedMilestoneDays) { _, _ in
+                    scrollMilestonesToCurrentAnchor(proxy)
+                }
             }
         }
         .padding(16)
         .background(SignInViewStyle.cardBackground)
         .cornerRadius(20)
         .shadow(color: .black.opacity(0.04), radius: 4, y: 2)
+    }
+
+    private func scrollMilestonesToCurrentAnchor(_ proxy: ScrollViewProxy, animated: Bool = true) {
+        DispatchQueue.main.async {
+            if animated {
+                withAnimation(.easeOut(duration: 0.28)) {
+                    proxy.scrollTo(milestoneScrollAnchorDays, anchor: .leading)
+                }
+            } else {
+                proxy.scrollTo(milestoneScrollAnchorDays, anchor: .leading)
+            }
+        }
     }
 
     private func milestoneItem(_ milestone: SignInMilestone) -> some View {
@@ -516,9 +544,9 @@ struct SignInView: View {
     }
     
     private func weeklyChallengeRow(_ challenge: WeeklyChallenge) -> some View {
-        let isActive = challenge.isCompleted && !challenge.isClaimed
+        let needsAutoClaim = challenge.isCompleted && !challenge.isClaimed
         let progress = CGFloat(challenge.progress) / CGFloat(challenge.target)
-        let barColor: Color = challenge.isClaimed ? .green : (isActive ? .orange : SignInViewStyle.pawColor)
+        let barColor: Color = challenge.isClaimed || challenge.isCompleted ? .green : SignInViewStyle.pawColor
         
         return VStack(alignment: .leading, spacing: 10) {
             // 标题行
@@ -558,46 +586,35 @@ struct SignInView: View {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 13))
                             .foregroundColor(.green)
-                        Text("已完成")
+                        Text("已自动领取")
                             .font(.system(size: 12))
                             .foregroundColor(.green)
                     }
                 } else {
                     Text("\(challenge.progress)/\(challenge.target)")
                         .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(isActive ? .orange : .secondary)
+                        .foregroundColor(challenge.isCompleted ? .green : .secondary)
                 }
                 Spacer()
-                if isActive {
-                    Button {
-                        if storage.claimWeeklyChallenge(challenge.id) {
-                            shopVM.refresh()
+                if needsAutoClaim {
+                    Text("自动领取中")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(.green)
+                        .onAppear {
+                            if storage.claimWeeklyChallenge(challenge.id) {
+                                shopVM.refresh()
+                            }
                         }
-                    } label: {
-                        Text("领取")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 7)
-                            .background(
-                                LinearGradient(
-                                    colors: [Color(hex: "f5a623"), Color.orange],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
-                            .cornerRadius(14)
-                    }
                 }
             }
         }
         .padding(14)
         .background(
             RoundedRectangle(cornerRadius: 14)
-                .fill(isActive ? Color.orange.opacity(0.06) : Color.clear)
+                .fill(needsAutoClaim ? Color.green.opacity(0.06) : Color.clear)
                 .overlay(
                     RoundedRectangle(cornerRadius: 14)
-                        .stroke(isActive ? Color.orange.opacity(0.15) : Color.clear, lineWidth: 1)
+                        .stroke(needsAutoClaim ? Color.green.opacity(0.15) : Color.clear, lineWidth: 1)
                 )
         )
     }
